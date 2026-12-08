@@ -1,0 +1,54 @@
+name: Frontend CI
+on:
+  push:
+    branches: [main]
+    tags: ['ship-*']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+  packages: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build production frontend
+        run: docker build --pull -t knowledge-hub-frontend:ci .
+      - name: Check proxy and frontend bundle
+        run: |
+          docker run --rm --add-host api:127.0.0.1 --entrypoint sh knowledge-hub-frontend:ci -ec 'nginx -t && test -s /usr/share/nginx/html/index.html && ls /usr/share/nginx/html/assets/*.js >/dev/null'
+
+      - name: Publish tested image
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/ship-'))
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag knowledge-hub-frontend:ci "$image:sha-$GITHUB_SHA"
+          docker push "$image:sha-$GITHUB_SHA"
+          ref=$(docker inspect "$image:sha-$GITHUB_SHA" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -F "$image@sha256:" | head -1)
+          echo "RELEASE_REF=$ref" >> "$GITHUB_ENV"
+          echo "Published: \`$ref\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stage release candidate on server
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/ship-'))
+        env:
+          STAGE_KEY: ${{ secrets.KH_STAGE_KEY }}
+          KNOWN_HOSTS: ${{ vars.KH_KNOWN_HOSTS }}
+          SERVER: ${{ vars.KH_SSH_HOST }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/kh_stage_key"
+          known="$RUNNER_TEMP/kh_stage_hosts"
+          trap 'rm -f "$key" "$known"' EXIT
+          printf '%s\n' "$STAGE_KEY" > "$key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$known"
+          printf '%s' "$REGISTRY_TOKEN" | ssh -T -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" "root@$SERVER" "stage $RELEASE_REF $GITHUB_SHA $GITHUB_ACTOR"

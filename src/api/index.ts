@@ -1,0 +1,215 @@
+import type { CategoryNode, CommentItem, ShareLink, SharePreview, ShareDocument, DocumentVersion, NotificationItem } from '../types'
+import { del, get, patch, post, put, request } from './client'
+import type {
+  ChatSession,
+  ChatMessage,
+  ChatResult,
+  ChunkHit,
+  DocumentItem,
+  GraphEdge,
+  GraphHit,
+  GraphOverview,
+  GraphNode,
+  LoginResult,
+  PageResult,
+  PermissionNode,
+  ReviewTask,
+  RoleItem,
+  SearchHit,
+  TeamItem,
+  UserStats,
+  UserVO,
+} from '../types'
+
+export const authApi = {
+  login: (username: string, password: string) =>
+    post<LoginResult>('/auth/login', { username, password }),
+  me: () => get<import('../types').AuthUser>('/auth/me'),
+  logout: () => post<{ message: string }>('/auth/logout'),
+}
+
+export const documentApi = {
+  list: (query: Record<string, string | number | undefined>) => {
+    const params = new URLSearchParams()
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined && v !== '') params.set(k, String(v))
+    }
+    const qs = params.toString()
+    return get<PageResult<DocumentItem>>(`/documents${qs ? `?${qs}` : ''}`)
+  },
+  get: (id: string) => get<DocumentItem>(`/documents/${id}`),
+  create: (body: Record<string, unknown>) => post<DocumentItem>('/documents', body),
+  update: (id: string, body: Record<string, unknown>) =>
+    patch<DocumentItem>(`/documents/${id}`, body),
+  remove: (id: string) => del<{ affected?: number }>(`/documents/${id}`),
+  publish: (id: string) => put<DocumentItem>(`/documents/${id}/publish`),
+  archive: (id: string) => put<DocumentItem>(`/documents/${id}/archive`),
+  saveDraft: (id: string) => put<DocumentItem>(`/documents/${id}/save-draft`),
+  uploadParse: (form: FormData) =>
+    request<{ documentId: string; title: string; status: number }>('/documents/upload/parse', {
+      method: 'POST',
+      body: form,
+    }),
+  reviewTasks: (query: Record<string, string | number | undefined>) => {
+    const params = new URLSearchParams()
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined && v !== '') params.set(k, String(v))
+    }
+    const qs = params.toString()
+    return get<PageResult<ReviewTask>>(`/documents/reviews/tasks${qs ? `?${qs}` : ''}`)
+  },
+  pendingCount: () => get<number>('/documents/reviews/tasks/pending-count'),
+  approve: (taskId: string, reviewComment?: string) =>
+    post<DocumentItem>(`/documents/reviews/tasks/${taskId}/approve`, { reviewComment }),
+  reject: (taskId: string, reviewComment: string) =>
+    post<DocumentItem>(`/documents/reviews/tasks/${taskId}/reject`, { reviewComment }),
+  toggleLike: (id: string) => post<{ liked: boolean; likeCount: number }>(`/documents/${id}/likes`),
+  toggleFavorite: (id: string) => post<{ favorited: boolean; favouriteCount: number }>(`/documents/${id}/favorites`),
+  comments: (id: string, page = 1) => get<CommentItem[]>(`/documents/${id}/comments?page=${page}&pageSize=20`),
+  addComment: (id: string, content: string, parentId?: string) => post<{ comment: CommentItem; commentCount: number }>(`/documents/${id}/comments`, { content, parentId }),
+  removeComment: (id: string, commentId: string) => del<{ commentCount: number }>(`/documents/${id}/comments/${commentId}`),
+  shares: (id: string) => get<ShareLink[]>(`/documents/${id}/shares`),
+  createShare: (id: string, body: { password?: string; expireDays?: number; permanent?: boolean }) => post<ShareLink>(`/documents/${id}/shares`, body),
+  revokeShare: (id: string, shareId: string) => del<{ id: string }>(`/documents/${id}/shares/${shareId}`),
+  versions: (id: string, page = 1) => get<DocumentVersion[]>(`/documents/${id}/versions?page=${page}&pageSize=20`),
+  version: (id: string, versionId: string) => get<DocumentVersion>(`/documents/${id}/versions/${versionId}`),
+  restoreVersion: (id: string, versionId: string) => post<DocumentItem>(`/documents/${id}/versions/${versionId}/restore`),
+
+}
+
+export const searchApi = {
+  search: (body: {
+    keyword: string
+    page?: number
+    pageSize?: number
+    categoryId?: string
+    authorId?: string
+  }) => post<PageResult<SearchHit>>('/search', body),
+}
+
+export const aiApi = {
+  chat: (content: string, topK = 5, sessionId?: string) => post<ChatResult>('/ai/chat', { content, topK, sessionId }),
+  ragSearch: (query: string, topK = 8) => post<ChunkHit[]>('/rag/search', { query, topK }),
+  sessions: (page = 1, pageSize = 50) => get<PageResult<ChatSession>>('/ai/sessions?page=' + page + '&pageSize=' + pageSize),
+  createSession: () => post<ChatSession>('/ai/sessions', {}),
+  messages: (id: string, signal?: AbortSignal) => request<ChatMessage[]>('/ai/sessions/' + id + '/messages', { signal }),
+  renameSession: (id: string, title: string) => patch<ChatSession>('/ai/sessions/' + id, { title }),
+  removeSession: (id: string) => del<{ message: string; pendingCleanup?: number }>('/ai/sessions/' + id),
+  memoryStatus: (signal?: AbortSignal) => request<{ enabled: boolean; pendingCleanup: number }>('/ai/memory', { signal }),
+  clearMemory: () => del<{ message: string; enabled: boolean; pendingCleanup: number }>('/ai/memory'),
+  retryMemoryCleanup: () => post<{ message: string; enabled: boolean; pendingCleanup: number }>('/ai/memory/cleanup', {}),
+}
+
+export const graphApi = {
+  overview: (query: {
+    keyword?: string
+    entityType?: string
+    from?: string
+    to?: string
+    docLimit?: number
+  }) => {
+    const params = new URLSearchParams()
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined && v !== '') params.set(k, String(v))
+    }
+    const qs = params.toString()
+    return get<GraphOverview>(`/graph/overview${qs ? `?${qs}` : ''}`)
+  },
+  search: (keyword: string, limit = 50) => {
+    const params = new URLSearchParams({ keyword, limit: String(limit) })
+    return get<GraphHit[]>(`/graph/search?${params}`)
+  },
+  nodes: (type?: string, limit = 80) => {
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (type) params.set('type', type)
+    return get<GraphNode[]>(`/graph/nodes?${params}`)
+  },
+  edges: (limit = 120) => get<GraphEdge[]>(`/graph/edges?limit=${limit}`),
+}
+
+export const userApi = {
+  stats: () => get<UserStats>('/users/me/stats'),
+  updateMe: (body: { realName?: string | null; email?: string | null; avatar?: string; currentPassword?: string }) =>
+    put<UserVO>('/users/me', body),
+  changePassword: (oldPassword: string, newPassword: string) =>
+    put<{ message: string }>('/users/password/change', { oldPassword, newPassword }),
+  page: (query: Record<string, string | number | undefined>) => {
+    const params = new URLSearchParams()
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined && v !== '') params.set(k, String(v))
+    }
+    return get<PageResult<UserVO>>(`/users/page?${params}`)
+  },
+  create: (body: Record<string, unknown>) => post<UserVO>('/users', body),
+  update: (id: string, body: Record<string, unknown>) => put<UserVO>(`/users/${id}`, body),
+  remove: (id: string) => del<{ message: string }>(`/users/${id}`),
+  resetPassword: (id: string, newPassword: string) =>
+    put<{ message: string }>(`/users/${id}/password/reset`, { newPassword }),
+  getRoles: (id: string) => get<{ userId: string; roleCodes: string[] }>(`/users/${id}/roles`),
+  assignRoles: (id: string, roleCodes: string[]) =>
+    put<{ userId: string; roleCodes: string[] }>(`/users/${id}/roles`, { roleCodes }),
+}
+
+export const roleApi = {
+  list: () => get<RoleItem[]>('/roles/list'),
+  create: (body: { roleName: string; roleCode: string; description?: string }) =>
+    post<RoleItem>('/roles', body),
+  update: (id: string, body: Record<string, unknown>) => put<RoleItem>(`/roles/${id}`, body),
+  remove: (id: string) => del<{ message: string }>(`/roles/${id}`),
+  permissions: (id: string) =>
+    get<{ roleId: string; permissionIds: string[] }>(`/roles/${id}/permissions`),
+  assignPermissions: (id: string, permissionIds: string[]) =>
+    put<{ roleId: string; permissionIds: string[] }>(`/roles/${id}/permissions`, {
+      permissionIds,
+    }),
+}
+
+export const permissionApi = {
+  tree: () => get<PermissionNode[]>('/permissions/tree'),
+}
+
+export const teamApi = {
+  page: (query: Record<string, string | number | undefined>) => {
+    const params = new URLSearchParams()
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined && v !== '') params.set(k, String(v))
+    }
+    return get<PageResult<TeamItem>>(`/teams/page?${params}`)
+  },
+  tree: () => get<import('../types').TeamTreeNode[]>('/teams/tree'),
+  mine: () => get<TeamItem[]>('/teams/mine'),
+  create: (body: Record<string, unknown>) => post<TeamItem>('/teams', body),
+  update: (id: string, body: Record<string, unknown>) => put<TeamItem>(`/teams/${id}`, body),
+  remove: (id: string) => del<{ message: string }>(`/teams/${id}`),
+  members: (id: string) => get<unknown[]>(`/teams/${id}/members`),
+  addMembers: (id: string, userIds: string[]) => post<unknown>(`/teams/${id}/members`, userIds),
+  removeMembers: (id: string, userIds: string[]) =>
+    del<unknown>(`/teams/${id}/members`, userIds),
+}
+
+export const categoryApi = {
+  tree: () => get<CategoryNode[]>('/categories/tree'),
+  create: (body: {name:string;parentId?:string;sort?:number;description?:string}) => post<CategoryNode>('/categories',body),
+  update: (id:string,body: {name?:string;parentId?:string;sort?:number;description?:string}) => put<CategoryNode>(`/categories/${id}`,body),
+  remove: (id:string) => del<{id:string}>(`/categories/${id}`),
+}
+export const favoriteApi = { list: (page=1,pageSize=20) => get<PageResult<DocumentItem>>(`/favorites?page=${page}&pageSize=${pageSize}`) }
+export const notificationApi = {
+  list: (page=1,pageSize=20) => get<PageResult<NotificationItem>>(`/notifications?page=${page}&pageSize=${pageSize}`),
+  unreadCount: () => get<{count:number}>('/notifications/unread-count'),
+  markRead: (id:string) => post<{ok:boolean}>(`/notifications/${id}/read`),
+  markAllRead: () => post<{ok:boolean}>('/notifications/read-all'),
+  broadcast: (body:{title:string;content:string;scope:'selected'|'all';userIds?:string[]}) => post<{count:number}>('/notifications/broadcast',body),
+}
+/** 匿名分享请求不携Bearer，不刷新或改变登录会话。 */
+async function publicShare<T>(path:string, body?:unknown): Promise<T> {
+  const response=await fetch((import.meta.env.VITE_API_BASE || '/api')+path, {method:body===undefined?'GET':'POST',
+    headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body), credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'})
+  const data=await response.json()
+  if(!response.ok) throw new Error(typeof data.detail==='string'?data.detail:'分享暂不可用')
+  return data
+}
+export const shareApi = {
+  preview: (code:string) => publicShare<SharePreview>(`/shares/${encodeURIComponent(code)}`),
+  access: (code:string,password?:string) => publicShare<ShareDocument>(`/shares/${encodeURIComponent(code)}/access`,{password}),
+}

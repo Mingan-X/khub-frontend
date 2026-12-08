@@ -1,0 +1,13 @@
+.git
+.github
+.idea
+node_modules
+dist
+.env
+.env.*
+*.log
+test-results
+playwright-report
+docs
+scripts
+tests

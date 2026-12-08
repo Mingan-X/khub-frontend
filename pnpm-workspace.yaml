@@ -1,0 +1,4 @@
+overrides:
+  'rehype-katex@7.0.1>katex': 0.19.1
+  'micromark-extension-math>katex': 0.19.1
+  unist-util-visit-parents: 6.0.2
